@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Competitor Price & Visual Tracker</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: Arial, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 24px; }
+        .wrap { max-width: 1200px; margin: 0 auto; }
+        .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 20px; margin-bottom: 20px; }
+        .form-row { display: flex; gap: 10px; }
+        input[type="url"] { flex: 1; padding: 10px 14px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; }
+        button { padding: 10px 16px; border-radius: 8px; border: none; background: #2563eb; color: #fff; font-weight: bold; cursor: pointer; }
+        button:hover { opacity: 0.92; }
+        button.danger { background: #dc2626; }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        th, td { padding: 12px; border-bottom: 1px solid #334155; text-align: left; }
+        a.prod-link { color: #93c5fd; text-decoration: none; word-break: break-all; }
+        a.prod-link:hover { text-decoration: underline; }
+        .strike { text-decoration: line-through; color: #94a3b8; }
+        .pct-badge { background: #15803d; color: #dcfce7; padding: 4px 8px; border-radius: 6px; font-weight: bold; font-size: 0.9em; }
+        .pct-zero { color: #94a3b8; font-size: 0.88em; }
+        .stock-in { color: #4ade80; font-weight: bold; }
+        .stock-out { color: #f87171; font-weight: bold; }
+        .flash { padding: 12px; border-radius: 8px; background: #1d4ed8; margin-bottom: 16px; }
+        .alert { padding: 10px 14px; border-radius: 8px; background: #7f1d1d; margin-top: 8px; }
+    </style>
+</head>
+<body>
+<div class="wrap">
+    <h1>Competitor Price & Visual Tracker</h1>
+
+    {% with messages = get_flashed_messages() %}
+        {% if messages %}
+            {% for m in messages %}<div class="flash">{{ m }}</div>{% endfor %}
+        {% endif %}
+    {% endwith %}
+
+    {% if alerts %}
+    <div class="card">
+        <h3>Alerts</h3>
+        {% for a in alerts %}<div class="alert">{{ a }}</div>{% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="card">
+        <h3>Track Product URL</h3>
+        <form action="/add" method="POST" class="form-row">
+            <input type="url" name="url" placeholder="https://books.toscrape.com/catalogue/a-light-in-the-attic_1000/index.html" required>
+            <button type="submit">Track</button>
+        </form>
+    </div>
+
+    <div class="card">
+        <h3>Tracked Products</h3>
+        {% if items %}
+        <table>
+            <thead>
+                <tr>
+                    <th>Product</th>
+                    <th>Original Price</th>
+                    <th>Discounted Price</th>
+                    <th>Discount %</th>
+                    <th>Availability</th>
+                    <th>Checked</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in items %}
+                <tr>
+                    <td>
+                        <strong>{{ item.name }}</strong><br>
+                        <small><a class="prod-link" href="{{ item.url }}" target="_blank" rel="noopener">{{ item.url }}</a></small>
+                    </td>
+                    <td><span class="{{ 'strike' if item.has_discount else '' }}">{{ item.original_price }}</span></td>
+                    <td><strong>{{ item.current_price }}</strong></td>
+                    <td>
+                        {% if item.discount_pct > 0 %}
+                            <span class="pct-badge">{{ item.discount_pct_display }}</span>
+                        {% else %}
+                            <span class="pct-zero">0%</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        <span class="{{ 'stock-in' if item.availability == 'In Stock' else 'stock-out' }}">
+                            {{ item.availability }}
+                        </span>
+                    </td>
+                    <td>{{ item.checked_at }}</td>
+                    <td>
+                        <form action="/refresh/{{ item.id }}" method="POST" style="display:inline;">
+                            <button type="submit">Re-Check</button>
+                        </form>
+                        <form action="/delete/{{ item.id }}" method="POST" style="display:inline;">
+                            <button type="submit" class="danger">Delete</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p>No products tracked yet.</p>
+        {% endif %}
+    </div>
+
+    {% if items %}
+    <div class="card">
+        <h3>Price History</h3>
+        <canvas id="priceChart" height="90"></canvas>
+    </div>
+    {% endif %}
+</div>
+
+{% if items %}
+<script>
+    const palette = ['#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4'];
+    const rawItems = {{ items | tojson }};
+    const allLabels = [...new Set(rawItems.flatMap(item => item.history_times))].sort();
+
+    const datasets = rawItems.map((item, idx) => {
+        const timeToPrice = {};
+        item.history_times.forEach((t, i) => {
+            timeToPrice[t] = item.history_prices[i];
+        });
+        return {
+            label: `${item.name} (${item.currency})`,
+            data: allLabels.map(t => (t in timeToPrice ? timeToPrice[t] : null)),
+            borderColor: palette[idx % palette.length],
+            backgroundColor: palette[idx % palette.length],
+            spanGaps: true,
+            tension: 0.2,
+            fill: false
+        };
+    });
+
+    const ctx = document.getElementById('priceChart').getContext('2d');
+    new Chart(ctx, {
+        type: 'line',
+        data: { labels: allLabels, datasets: datasets },
+        options: {
+            plugins: {
+                legend: { labels: { color: '#f8fafc' } }
+            },
+            scales: {
+                x: { ticks: { color: '#94a3b8' }, grid: { color: '#334155' } },
+                y: { ticks: { color: '#94a3b8' }, grid: { color: '#334155' } }
+            }
+        }
+    });
+</script>
+{% endif %}
+</body>
+</html>
